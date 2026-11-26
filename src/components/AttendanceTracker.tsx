@@ -141,6 +141,10 @@ export default function AttendanceTracker({
 
   const getDefaultDestinationTeam = (promoterTeam?: string) => {
     const homeTeam = promoterTeam ? normalizeTeamId(promoterTeam) : 'flash';
+    // Prioridade padrão: Time Start Crédito (start-credito), exceto se o promotor já pertencer a ela
+    if (!isSameTeam('start-credito', homeTeam)) {
+      return 'start-credito';
+    }
     const otherTeam = teamsList.find(t => !isSameTeam(t.id, homeTeam));
     if (otherTeam) {
       return normalizeTeamId(otherTeam.id);
@@ -154,8 +158,15 @@ export default function AttendanceTracker({
     const docRef = doc(db, `promoters/${promoterId}/attendance`, attendanceId);
     const promoter = promotersPool.find(p => p.id === promoterId);
     const homeTeam = promoter?.team ? normalizeTeamId(promoter.team) : 'flash';
+    const hasValidExistingTarget = Boolean(
+      existing?.loanedToTeam && !isSameTeam(existing.loanedToTeam, homeTeam)
+    );
     const destinationTeam = isLoaned 
-      ? (preferredTargetTeam ? normalizeTeamId(preferredTargetTeam) : (normalizeTeamId(existing?.loanedToTeam) || getDefaultDestinationTeam(homeTeam))) 
+      ? (preferredTargetTeam 
+          ? normalizeTeamId(preferredTargetTeam) 
+          : (hasValidExistingTarget 
+              ? normalizeTeamId(existing!.loanedToTeam) 
+              : getDefaultDestinationTeam(homeTeam))) 
       : null;
 
     try {
@@ -852,10 +863,15 @@ export default function AttendanceTracker({
                           )}
                         </div>
 
-                        {/* Team Buttons (Immediate 1-Click Selection) */}
+                        {/* Team Buttons (Immediate 1-Click Selection, Start Crédito prioritized first) */}
                         <div className="flex flex-wrap items-center justify-center gap-1 w-full pt-0.5">
                           {teamsList
                             .filter(t => !isSameTeam(t.id, promoter.team))
+                            .sort((a, b) => {
+                              const aIsStart = normalizeTeamId(a.id) === 'start-credito' ? 0 : 1;
+                              const bIsStart = normalizeTeamId(b.id) === 'start-credito' ? 0 : 1;
+                              return aIsStart - bIsStart;
+                            })
                             .map(t => {
                               const isTarget = isSameTeam(attendance.loanedToTeam || getDefaultDestinationTeam(promoter.team), t.id);
                               const style = getTeamColorStyle(t.color);
@@ -885,7 +901,7 @@ export default function AttendanceTracker({
                         disabled={readOnly}
                         onClick={() => toggleLoaned(promoter.id, true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-purple-50 hover:text-purple-800 hover:border-purple-300 text-xs font-bold text-zinc-600 transition-all cursor-pointer shadow-2xs hover:shadow-xs active:scale-95 disabled:opacity-50"
-                        title="Emprestar este promotor para outra equipe nesta data"
+                        title="Emprestar este promotor (prioridade: Time Start Crédito)"
                       >
                         <ArrowRightLeft size={13} className="text-zinc-400" />
                         <span>Emprestar</span>
