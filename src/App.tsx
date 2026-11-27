@@ -706,7 +706,7 @@ export default function App() {
       </aside>
 
       {/* Mobile Nav */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-50 bg-brand-dark border-b border-brand-accent/30 px-4 py-3 flex items-center justify-between">
+      <div className="md:hidden fixed top-0 left-0 right-0 z-50 bg-brand-dark border-b border-brand-accent/30 px-3 py-2 flex items-center justify-between h-14">
         <div className="flex items-center gap-2">
           <div className="bg-brand-lime text-brand-dark p-1.5 rounded-md">
             <Users size={16} />
@@ -716,16 +716,21 @@ export default function App() {
             <span className="font-bold text-brand-lime tracking-widest text-[8px] leading-none mt-0.5">CRED</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           {userRole === 'admin' && (
             <button 
               onClick={() => { setEditingPromoter(null); setIsPromoterModalOpen(true); }}
-              className="p-2 text-brand-lime hover:bg-brand-surface rounded-lg transition-colors"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center text-brand-lime hover:bg-brand-surface rounded-lg transition-colors"
+              aria-label="Adicionar Promotor"
             >
               <Plus size={20} />
             </button>
           )}
-          <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="p-2 text-white">
+          <button 
+            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} 
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-white rounded-lg"
+            aria-label={isMobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
+          >
             {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
         </div>
@@ -737,49 +742,49 @@ export default function App() {
             initial={{ opacity: 0, x: -100 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -100 }}
-            className="fixed inset-0 z-40 bg-white md:hidden pt-20 px-6"
+            className="fixed inset-0 z-40 bg-white md:hidden pt-20 px-6 overflow-y-auto pb-8"
           >
-            <nav className="space-y-6">
-              <button onClick={() => { setActiveTab('attendance'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'attendance' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                <CalendarDays size={24} /> Presença
+            <nav className="space-y-3">
+              <button onClick={() => { setActiveTab('attendance'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'attendance' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                <CalendarDays size={22} /> Presença
               </button>
               {userRole === 'supervisor' ? (
-                <button onClick={() => { setActiveTab('promoters'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'promoters' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                  <Users size={24} /> Minha Equipe
+                <button onClick={() => { setActiveTab('promoters'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'promoters' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                  <Users size={22} /> Minha Equipe
                 </button>
               ) : (
                 <>
-                  <button onClick={() => { setActiveTab('promoters'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'promoters' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <Users size={24} /> Equipe
+                  <button onClick={() => { setActiveTab('promoters'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'promoters' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <Users size={22} /> Equipe
                   </button>
-                  <button onClick={() => { setActiveTab('leads'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'leads' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <Target size={24} /> Leads
+                  <button onClick={() => { setActiveTab('leads'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'leads' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <Target size={22} /> Leads
                   </button>
-                  <button onClick={() => { setActiveTab('dashboard'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'dashboard' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <LayoutDashboard size={24} /> Dashboard
+                  <button onClick={() => { setActiveTab('dashboard'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'dashboard' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <LayoutDashboard size={22} /> Dashboard
                   </button>
-                  <button onClick={() => { setActiveTab('advances'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'advances' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <Wallet size={24} /> Adiantamentos
+                  <button onClick={() => { setActiveTab('advances'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'advances' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <Wallet size={22} /> Adiantamentos
                   </button>
-                  <button onClick={() => { setActiveTab('employees'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'employees' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <Briefcase size={24} /> Funcionários
+                  <button onClick={() => { setActiveTab('employees'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'employees' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <Briefcase size={22} /> Funcionários
                   </button>
-                  <button onClick={() => { setActiveTab('reports'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'reports' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <FileBarChart size={24} /> Relatórios
+                  <button onClick={() => { setActiveTab('reports'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'reports' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <FileBarChart size={22} /> Relatórios
                   </button>
                   {userRole === 'admin' && (
-                    <button onClick={() => { setActiveTab('users'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'users' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                      <UserCog size={24} /> Usuários
+                    <button onClick={() => { setActiveTab('users'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'users' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                      <UserCog size={22} /> Usuários
                     </button>
                   )}
-                  <button onClick={() => { setActiveTab('settings'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 text-xl font-medium ${activeTab === 'settings' ? 'text-zinc-900 font-bold' : 'text-zinc-400'}`}>
-                    <Settings size={24} /> Configurações
+                  <button onClick={() => { setActiveTab('settings'); setIsMobileMenuOpen(false); }} className={`flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium ${activeTab === 'settings' ? 'text-zinc-900 font-bold bg-zinc-100' : 'text-zinc-500'}`}>
+                    <Settings size={22} /> Configurações
                   </button>
                 </>
               )}
-              <div className="pt-6 border-t border-zinc-100">
-                <button onClick={handleLogout} className="flex w-full items-center gap-4 text-xl font-medium text-zinc-400">
-                  <LogOut size={24} /> Sair
+              <div className="pt-4 border-t border-zinc-100">
+                <button onClick={handleLogout} className="flex w-full items-center gap-4 min-h-[48px] px-3 rounded-xl text-lg font-medium text-zinc-500">
+                  <LogOut size={22} /> Sair
                 </button>
               </div>
             </nav>
@@ -788,11 +793,11 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="flex-1 p-6 md:p-12 lg:p-16 pt-24 md:pt-12 overflow-auto bg-zinc-50/50">
-        <header className="mb-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6 max-w-7xl mx-auto">
-          <div className="space-y-4">
+      <main className="flex-1 px-3 py-4 sm:p-6 md:p-12 lg:p-16 pt-18 sm:pt-24 md:pt-12 overflow-auto bg-zinc-50/50">
+        <header className="mb-5 sm:mb-8 md:mb-10 flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-6 max-w-7xl mx-auto">
+          <div className="space-y-3 sm:space-y-4">
             <div>
-              <h1 className="text-3xl font-extrabold text-zinc-900 tracking-tight lg:text-4xl">
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-zinc-900 tracking-tight lg:text-4xl">
                 {activeTab === 'attendance' && (userRole === 'supervisor' ? 'Controle de Presença da Equipe' : 'Controle de Presença')}
                 {activeTab === 'promoters' && (userRole === 'supervisor' ? 'Minha Equipe de Promotores' : 'Gerenciar Equipe')}
                 {activeTab === 'leads' && (userRole === 'supervisor' ? 'Leads da Minha Equipe' : 'Controle de Leads')}
@@ -803,8 +808,8 @@ export default function App() {
                 {activeTab === 'users' && 'Controle de Usuários'}
                 {activeTab === 'settings' && 'Configurações & Ambiente'}
               </h1>
-              <div className="flex items-center gap-2 mt-1">
-                <p className="text-zinc-500 font-medium">
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                <p className="text-sm text-zinc-500 font-medium">
                   Bem-vindo, {user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Usuário'}.
                 </p>
                 <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full border ${
@@ -822,10 +827,10 @@ export default function App() {
             {/* Segmented control for Team Filter */}
             {activeTab !== 'employees' && activeTab !== 'users' && activeTab !== 'settings' && (
               (!user?.team || user.team === 'all') ? (
-                <div className="flex bg-zinc-200/50 p-1 rounded-2xl w-fit border border-zinc-200 shadow-inner flex-wrap gap-1">
+                <div className="flex bg-zinc-200/50 p-1 rounded-2xl w-full sm:w-fit border border-zinc-200 shadow-inner flex-wrap gap-1">
                   <button
                     onClick={() => setSelectedTeam('all')}
-                    className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                    className={`min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 ${
                       selectedTeam === 'all'
                         ? 'bg-white text-zinc-800 shadow-sm'
                         : 'text-zinc-500 hover:text-zinc-800'
@@ -840,7 +845,7 @@ export default function App() {
                       <button
                         key={t.id}
                         onClick={() => setSelectedTeam(t.id)}
-                        className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                        className={`min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 ${
                           isSelected
                             ? `${style.badge} shadow-sm`
                             : 'text-zinc-500 hover:text-zinc-800'
@@ -857,8 +862,8 @@ export default function App() {
                   const display = getTeamDisplay(user.team, teams);
                   const style = getTeamColorStyle(display.color);
                   return (
-                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border border-zinc-200 text-zinc-700 font-bold text-sm shadow-sm select-none">
-                      <span className="text-xs text-zinc-400 font-bold uppercase tracking-wider">Equipe Supervisionada:</span>
+                    <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white border border-zinc-200 text-zinc-700 font-bold text-sm shadow-sm select-none">
+                      <span className="text-xs text-zinc-400 font-bold uppercase tracking-wider">Equipe:</span>
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-black ${style.bg} ${style.text} border ${style.border}`}>
                         <span>{display.icon}</span>
                         <span>{display.name}</span>
@@ -874,7 +879,7 @@ export default function App() {
             <div className="flex items-center gap-2 flex-wrap self-start lg:self-end">
               <button 
                 onClick={() => setIsTeamModalOpen(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-zinc-200 px-4 py-3 text-sm font-bold text-zinc-700 transition-all hover:bg-zinc-50 hover:text-zinc-900 shadow-sm active:scale-95"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-zinc-200 px-4 py-2.5 text-sm font-bold text-zinc-700 transition-all hover:bg-zinc-50 hover:text-zinc-900 shadow-sm active:scale-95"
                 title="Gerenciar equipes cadastradas, visualizar membros ou excluir equipes"
               >
                 <Layers size={18} className="text-indigo-600" />
@@ -882,7 +887,7 @@ export default function App() {
               </button>
               <button 
                 onClick={() => { setEditingPromoter(null); setIsPromoterModalOpen(true); }}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-dark px-6 py-3 text-sm font-bold text-brand-lime transition-all hover:bg-brand-surface border border-brand-lime/20 shadow-xl shadow-brand-lime/10 active:scale-95"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-brand-dark px-5 py-2.5 text-sm font-bold text-brand-lime transition-all hover:bg-brand-surface border border-brand-lime/20 shadow-xl shadow-brand-lime/10 active:scale-95"
               >
                 <Plus size={20} />
                 Adicionar Promotor
