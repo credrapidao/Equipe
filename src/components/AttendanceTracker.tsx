@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Check, X, Clock, ArrowRightLeft, Search, CheckCircle2 } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Check, X, Clock, ArrowRightLeft, Search, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, setDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { Promoter, Attendance, OperationType, Team } from '../types';
@@ -41,6 +41,8 @@ export default function AttendanceTracker({
   const [loading, setLoading] = useState(true);
   const [filterLoanedMode, setFilterLoanedMode] = useState<'all' | 'only-loaned' | 'loaned-in' | 'loaned-out'>('all');
   const [showBorrowModal, setShowBorrowModal] = useState(false);
+  const [hoursSheetPromoterId, setHoursSheetPromoterId] = useState<string | null>(null);
+  const [sheetHoursInput, setSheetHoursInput] = useState<string>('5');
   const [localSearch, setLocalSearch] = useState('');
   const [savedPromoters, setSavedPromoters] = useState<Record<string, boolean>>({});
   const saveTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -108,9 +110,7 @@ export default function AttendanceTracker({
     const promoter = promotersPool.find(p => p.id === promoterId);
 
     const defaultHours = status === 'present' ? DEFAULT_HOURS : (status === 'half-day' ? 2.5 : 0);
-    const targetHours = status === 'absent' 
-      ? 0 
-      : (existing?.workedHours !== undefined && existing?.workedHours > 0 ? existing.workedHours : defaultHours);
+    const targetHours = status === 'absent' ? 0 : defaultHours;
     const supervisorBonus = (status !== 'absent' && promoter?.isSupervisor) 
       ? (promoter.supervisorBonus ?? 30) 
       : 0;
@@ -307,6 +307,38 @@ export default function AttendanceTracker({
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `promoters/${promoterId}/attendance`);
     }
+  };
+
+  const parseHoursString = (raw: string): number | null => {
+    const normalized = raw.trim().replace(',', '.');
+    if (!normalized || normalized === '.') return null;
+    const num = Number(normalized);
+    if (!Number.isFinite(num)) return null;
+    return Math.max(0, Math.min(24, Number(num.toFixed(2))));
+  };
+
+  const formatHoursInputValue = (hours: number): string => {
+    return String(hours).replace('.', ',');
+  };
+
+  const commitTypedHours = async (promoterId: string, rawOverride?: string) => {
+    const raw = rawOverride !== undefined ? rawOverride : inputHours[promoterId];
+    if (raw === undefined) return;
+    const parsed = parseHoursString(raw);
+    setInputHours(prev => {
+      const next = { ...prev };
+      delete next[promoterId];
+      return next;
+    });
+    if (parsed !== null) {
+      await updateWorkedHours(promoterId, parsed);
+    }
+  };
+
+  const openHoursSheet = (promoterId: string, currentHours: number | null) => {
+    const initial = currentHours !== null ? currentHours : DEFAULT_HOURS;
+    setSheetHoursInput(formatHoursInputValue(initial));
+    setHoursSheetPromoterId(promoterId);
   };
 
   const moveDate = (days: number) => {
@@ -652,29 +684,24 @@ export default function AttendanceTracker({
           const isSavedJustNow = Boolean(savedPromoters[promoter.id]);
 
           const rawInput = inputHours[promoter.id];
+          const persistedHours = attendance
+            ? (attendance.workedHours !== undefined
+                ? attendance.workedHours
+                : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
+            : null;
           const currentHoursDisplay = rawInput !== undefined
             ? rawInput
-            : (attendance
-                ? (attendance.workedHours !== undefined
-                    ? String(attendance.workedHours)
-                    : (attendance.status === 'present' ? '5' : (attendance.status === 'half-day' ? '2.5' : '0')))
-                : '');
+            : (persistedHours !== null ? formatHoursInputValue(persistedHours) : '');
 
-          const parsedInput = rawInput !== undefined && rawInput !== ''
-            ? parseFloat(rawInput.replace(',', '.'))
-            : null;
-          const effectiveHours = parsedInput !== null && !isNaN(parsedInput)
-            ? parsedInput
-            : (attendance
-                ? (attendance.workedHours !== undefined
-                    ? attendance.workedHours
-                    : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
-                : null);
+          const parsedInput = rawInput !== undefined ? parseHoursString(rawInput) : null;
+          const effectiveHours = rawInput !== undefined
+            ? (parsedInput !== null ? parsedInput : persistedHours)
+            : persistedHours;
 
           const supervisorDailyBonus = (attendance?.status !== 'absent' && promoter.isSupervisor) ? (promoter.supervisorBonus ?? 30) : 0;
           const calculatedPay = attendance?.status === 'absent'
             ? 0
-            : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0
+            : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0 && rawInput === undefined
                 ? Number(attendance.dailyRate)
                 : (effectiveHours !== null ? (effectiveHours > 0 ? (effectiveHours * HOURLY_RATE + supervisorDailyBonus) : 0) : null));
 
@@ -687,7 +714,6 @@ export default function AttendanceTracker({
             : 'border-zinc-200';
 
           const stepHoursBase = effectiveHours ?? 0;
-          const hoursToConfirm = effectiveHours !== null ? effectiveHours : DEFAULT_HOURS;
 
           const loanMeta = attendance?.isLoaned ? (() => {
             const isIncoming = Boolean(selectedTeam && selectedTeam !== 'all' && isSameTeam(attendance.loanedToTeam, selectedTeam) && !isSameTeam(homeTeam, selectedTeam));
@@ -811,26 +837,30 @@ export default function AttendanceTracker({
                 </button>
               </div>
 
-              {/* Worked Hours Stepper, Quick Presets & Confirm Button */}
+              {/* Worked Hours Stepper, Quick Presets & Mobile Picker Sheet Trigger */}
               <div className="bg-zinc-50 rounded-xl p-3 border border-zinc-200/80 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-bold text-zinc-700">Horas Trabalhadas</span>
                   <span className="font-semibold text-zinc-500 tabular-nums">
-                    R$ 20,00/h {effectiveHours !== null && effectiveHours > 0 ? `· Total R$ ${((effectiveHours * HOURLY_RATE) + supervisorDailyBonus).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}
+                    R$ 20,00/h {effectiveHours !== null && effectiveHours > 0 ? `· R$ ${((effectiveHours * HOURLY_RATE) + supervisorDailyBonus).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}
                   </span>
                 </div>
 
-                {/* Stepper + Input + Explicit Confirm CTA */}
-                <div className="flex items-center gap-1.5">
+                {/* Spacious 3-part Stepper + Text-Decimal Input */}
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={readOnly || stepHoursBase <= 0}
                     onClick={() => {
                       const nextHours = Math.max(0, Number((stepHoursBase - 0.5).toFixed(2)));
-                      setInputHours(prev => ({ ...prev, [promoter.id]: String(nextHours) }));
+                      setInputHours(prev => {
+                        const next = { ...prev };
+                        delete next[promoter.id];
+                        return next;
+                      });
                       updateWorkedHours(promoter.id, nextHours);
                     }}
-                    className="h-12 min-w-[54px] px-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 active:scale-95 font-extrabold text-sm text-zinc-700 flex items-center justify-center transition-all disabled:opacity-40 touch-manipulation"
+                    className="h-12 w-[66px] shrink-0 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 active:scale-95 font-extrabold text-sm text-zinc-700 flex items-center justify-center transition-all disabled:opacity-40 touch-manipulation"
                     aria-label="Diminuir meia hora"
                   >
                     -0,5h
@@ -838,30 +868,25 @@ export default function AttendanceTracker({
 
                   <div className="relative flex-1 min-w-0">
                     <input
-                      type="number"
+                      type="text"
                       inputMode="decimal"
-                      min="0"
-                      max="24"
-                      step="0.5"
                       disabled={readOnly}
                       value={currentHoursDisplay}
                       placeholder={attendance ? '5' : '0'}
                       onChange={(e) => {
                         const val = e.target.value;
+                        if (val !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(val)) return;
                         setInputHours(prev => ({ ...prev, [promoter.id]: val }));
-                        const num = parseFloat(val.replace(',', '.'));
-                        if (!isNaN(num)) {
-                          updateWorkedHours(promoter.id, num);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
                         }
                       }}
                       onBlur={() => {
-                        setInputHours(prev => {
-                          const next = { ...prev };
-                          delete next[promoter.id];
-                          return next;
-                        });
+                        commitTypedHours(promoter.id);
                       }}
-                      className="w-full h-12 bg-white border border-zinc-200 focus:border-indigo-500 rounded-xl pl-3 pr-7 text-base font-black text-zinc-900 text-center tabular-nums focus:outline-none disabled:opacity-50"
+                      className="w-full h-12 bg-white border border-zinc-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl pl-3 pr-8 text-lg font-black text-zinc-900 text-center tabular-nums focus:outline-none disabled:opacity-50"
                       aria-label={`Horas trabalhadas de ${promoter.name}`}
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400 pointer-events-none">
@@ -874,15 +899,36 @@ export default function AttendanceTracker({
                     disabled={readOnly || stepHoursBase >= 24}
                     onClick={() => {
                       const nextHours = Math.min(24, Number((stepHoursBase + 0.5).toFixed(2)));
-                      setInputHours(prev => ({ ...prev, [promoter.id]: String(nextHours) }));
+                      setInputHours(prev => {
+                        const next = { ...prev };
+                        delete next[promoter.id];
+                        return next;
+                      });
                       updateWorkedHours(promoter.id, nextHours);
                     }}
-                    className="h-12 min-w-[54px] px-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 active:scale-95 font-extrabold text-sm text-zinc-700 flex items-center justify-center transition-all disabled:opacity-40 touch-manipulation"
+                    className="h-12 w-[66px] shrink-0 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 active:scale-95 font-extrabold text-sm text-zinc-700 flex items-center justify-center transition-all disabled:opacity-40 touch-manipulation"
                     aria-label="Aumentar meia hora"
                   >
                     +0,5h
                   </button>
+                </div>
 
+                {/* Explicit Confirm button appears when typing custom value */}
+                {rawInput !== undefined && parsedInput !== null && (
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => commitTypedHours(promoter.id, rawInput)}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-brand-dark text-brand-lime font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-all touch-manipulation"
+                  >
+                    <Check size={17} strokeWidth={2.75} />
+                    <span>Confirmar {formatHoursInputValue(parsedInput)}h (R$ {((parsedInput * HOURLY_RATE) + (parsedInput > 0 && promoter.isSupervisor ? (promoter.supervisorBonus ?? 30) : 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
+                  </button>
+                )}
+
+                {/* Quick Shift Presets + Dedicated Hour Grid Trigger */}
+                <div className="grid grid-cols-4 gap-1.5">
                   <button
                     type="button"
                     disabled={readOnly}
@@ -892,66 +938,66 @@ export default function AttendanceTracker({
                         delete next[promoter.id];
                         return next;
                       });
-                      updateWorkedHours(promoter.id, hoursToConfirm);
-                    }}
-                    className={`h-12 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 shrink-0 transition-all active:scale-95 touch-manipulation disabled:opacity-50 ${
-                      attendance && attendance.workedHours !== undefined && rawInput === undefined
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-brand-dark text-brand-lime shadow-xs'
-                    }`}
-                    title="Confirmar e salvar horas trabalhadas"
-                  >
-                    <Check size={16} strokeWidth={2.75} />
-                    <span className="whitespace-nowrap">Confirmar</span>
-                  </button>
-                </div>
-
-                {/* Quick Shift Presets */}
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    onClick={() => {
-                      setInputHours(prev => ({ ...prev, [promoter.id]: '0.5' }));
                       updateWorkedHours(promoter.id, 0.5);
                     }}
-                    className={`min-h-[44px] px-2 rounded-xl text-xs font-extrabold border transition-all active:scale-95 touch-manipulation ${
+                    className={`min-h-[46px] px-1 rounded-xl text-xs font-extrabold border flex flex-col items-center justify-center leading-tight transition-all active:scale-95 touch-manipulation ${
                       effectiveHours === 0.5
                         ? 'bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
                         : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                     }`}
                   >
-                    ½h · R$ 10
+                    <span>½h</span>
+                    <span className="text-[10px] font-semibold opacity-75">R$ 10</span>
                   </button>
                   <button
                     type="button"
                     disabled={readOnly}
                     onClick={() => {
-                      setInputHours(prev => ({ ...prev, [promoter.id]: '2.5' }));
+                      setInputHours(prev => {
+                        const next = { ...prev };
+                        delete next[promoter.id];
+                        return next;
+                      });
                       updateWorkedHours(promoter.id, 2.5);
                     }}
-                    className={`min-h-[44px] px-2 rounded-xl text-xs font-extrabold border transition-all active:scale-95 touch-manipulation ${
+                    className={`min-h-[46px] px-1 rounded-xl text-xs font-extrabold border flex flex-col items-center justify-center leading-tight transition-all active:scale-95 touch-manipulation ${
                       effectiveHours === 2.5
                         ? 'bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
                         : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                     }`}
                   >
-                    2,5h · R$ 50
+                    <span>2,5h</span>
+                    <span className="text-[10px] font-semibold opacity-75">R$ 50</span>
                   </button>
                   <button
                     type="button"
                     disabled={readOnly}
                     onClick={() => {
-                      setInputHours(prev => ({ ...prev, [promoter.id]: '5' }));
+                      setInputHours(prev => {
+                        const next = { ...prev };
+                        delete next[promoter.id];
+                        return next;
+                      });
                       updateWorkedHours(promoter.id, 5);
                     }}
-                    className={`min-h-[44px] px-2 rounded-xl text-xs font-extrabold border transition-all active:scale-95 touch-manipulation ${
+                    className={`min-h-[46px] px-1 rounded-xl text-xs font-extrabold border flex flex-col items-center justify-center leading-tight transition-all active:scale-95 touch-manipulation ${
                       effectiveHours === 5
                         ? 'bg-emerald-100 text-emerald-900 border-emerald-300 shadow-2xs'
                         : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                     }`}
                   >
-                    5h · R$ 100
+                    <span>5h</span>
+                    <span className="text-[10px] font-semibold opacity-75">R$ 100</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => openHoursSheet(promoter.id, effectiveHours)}
+                    className="min-h-[46px] px-1 rounded-xl text-xs font-extrabold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 flex flex-col items-center justify-center leading-tight transition-all active:scale-95 touch-manipulation disabled:opacity-40"
+                    title="Escolher outra quantidade de horas"
+                  >
+                    <SlidersHorizontal size={14} className="mb-0.5" />
+                    <span className="text-[10px]">Outras</span>
                   </button>
                 </div>
               </div>
@@ -1191,30 +1237,26 @@ export default function AttendanceTracker({
                     <div className="flex flex-col items-center gap-1.5">
                       <div className="flex items-center justify-center gap-1.5">
                         <input 
-                          type="number"
-                          min="0"
-                          max="24"
-                          step="0.5"
+                          type="text"
+                          inputMode="decimal"
                           disabled={readOnly}
                           value={currentHoursDisplay}
                           placeholder={attendance ? '5' : '0'}
                           onChange={(e) => {
                             const val = e.target.value;
+                            if (val !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(val)) return;
                             setInputHours(prev => ({ ...prev, [promoter.id]: val }));
-                            const num = parseFloat(val.replace(',', '.'));
-                            if (!isNaN(num)) {
-                              updateWorkedHours(promoter.id, num);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
                             }
                           }}
                           onBlur={() => {
-                            setInputHours(prev => {
-                              const next = { ...prev };
-                              delete next[promoter.id];
-                              return next;
-                            });
+                            commitTypedHours(promoter.id);
                           }}
                           className="w-16 bg-zinc-50 border border-zinc-200 hover:border-zinc-300 focus:border-indigo-500 focus:bg-white rounded-xl px-2 py-1.5 text-xs font-bold text-zinc-900 text-center focus:outline-none transition-all disabled:opacity-50"
-                          title="Digite as horas trabalhadas (ex: 0.5 para meia hora, 1, 2.5, 5)"
+                          title="Digite as horas trabalhadas (ex: 0,5 para meia hora, 1, 2,5, 5) e pressione Enter"
                         />
                         <span className="text-xs font-bold text-zinc-400">h</span>
                       </div>
@@ -1225,7 +1267,11 @@ export default function AttendanceTracker({
                           type="button"
                           disabled={readOnly}
                           onClick={() => {
-                            setInputHours(prev => ({ ...prev, [promoter.id]: '0.5' }));
+                            setInputHours(prev => {
+                              const next = { ...prev };
+                              delete next[promoter.id];
+                              return next;
+                            });
                             updateWorkedHours(promoter.id, 0.5);
                           }}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-all ${
@@ -1241,7 +1287,11 @@ export default function AttendanceTracker({
                           type="button"
                           disabled={readOnly}
                           onClick={() => {
-                            setInputHours(prev => ({ ...prev, [promoter.id]: '2.5' }));
+                            setInputHours(prev => {
+                              const next = { ...prev };
+                              delete next[promoter.id];
+                              return next;
+                            });
                             updateWorkedHours(promoter.id, 2.5);
                           }}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-all ${
@@ -1257,7 +1307,11 @@ export default function AttendanceTracker({
                           type="button"
                           disabled={readOnly}
                           onClick={() => {
-                            setInputHours(prev => ({ ...prev, [promoter.id]: '5' }));
+                            setInputHours(prev => {
+                              const next = { ...prev };
+                              delete next[promoter.id];
+                              return next;
+                            });
                             updateWorkedHours(promoter.id, 5);
                           }}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-all ${
@@ -1489,6 +1543,164 @@ export default function AttendanceTracker({
           </div>
         </div>
       )}
+
+      {/* Mobile Bottom Sheet for Configuring Worked Hours */}
+      {hoursSheetPromoterId && (() => {
+        const targetPromoter = promotersPool.find(p => p.id === hoursSheetPromoterId);
+        if (!targetPromoter) return null;
+        const parsedSheetHours = parseHoursString(sheetHoursInput) ?? 0;
+        const sheetBonus = (parsedSheetHours > 0 && targetPromoter.isSupervisor) ? (targetPromoter.supervisorBonus ?? 30) : 0;
+        const sheetPay = (parsedSheetHours * HOURLY_RATE) + sheetBonus;
+        const quickHourOptions = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8];
+
+        return (
+          <div
+            className="fixed inset-0 z-50 md:hidden flex items-end bg-zinc-950/50 backdrop-blur-xs"
+            onClick={() => setHoursSheetPromoterId(null)}
+          >
+            <div
+              className="w-full bg-white rounded-t-3xl p-5 pb-7 shadow-2xl border-t border-zinc-200 space-y-4 max-h-[88vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1.5 bg-zinc-300 rounded-full mx-auto -mt-1" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-zinc-900 text-lg leading-tight truncate">
+                    {targetPromoter.name}
+                  </h3>
+                  <p className="text-xs font-semibold text-zinc-500 mt-0.5">
+                    Toque nas horas ou ajuste abaixo (R$ 20,00/h)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHoursSheetPromoterId(null)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
+                  aria-label="Fechar seleção de horas"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* Live Value Preview */}
+              <div className="flex items-center justify-between bg-zinc-50 border border-zinc-200 rounded-2xl px-4 py-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 block">Carga selecionada</span>
+                  <span className="text-2xl font-black text-zinc-900 tabular-nums">
+                    {parsedSheetHours === 0.5 ? '½h (30 min)' : `${formatHoursInputValue(parsedSheetHours)}h`}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 block">Valor da diária</span>
+                  <span className="text-2xl font-black text-emerald-700 tabular-nums">
+                    R$ {sheetPay.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              {/* 12 Large 1-Tap Hour Options */}
+              <div className="grid grid-cols-4 gap-2">
+                {quickHourOptions.map(opt => {
+                  const isSelected = parsedSheetHours === opt;
+                  const optPay = (opt * HOURLY_RATE) + (opt > 0 && targetPromoter.isSupervisor ? (targetPromoter.supervisorBonus ?? 30) : 0);
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setSheetHoursInput(formatHoursInputValue(opt))}
+                      className={`min-h-[54px] px-1.5 py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-tight transition-all active:scale-95 touch-manipulation ${
+                        isSelected
+                          ? 'bg-brand-dark text-brand-lime border-brand-dark shadow-sm'
+                          : 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-400'
+                      }`}
+                    >
+                      <span className="text-sm font-black tabular-nums">{opt === 0.5 ? '½h' : `${formatHoursInputValue(opt)}h`}</span>
+                      <span className={`text-[10px] font-bold tabular-nums mt-0.5 ${isSelected ? 'text-brand-lime/90' : 'text-zinc-500'}`}>
+                        R$ {optPay.toFixed(0)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Fine-tune Stepper + Custom Decimal Input */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={parsedSheetHours <= 0}
+                  onClick={() => {
+                    const nextVal = Math.max(0, Number((parsedSheetHours - 0.5).toFixed(2)));
+                    setSheetHoursInput(formatHoursInputValue(nextVal));
+                  }}
+                  className="h-12 w-[72px] shrink-0 rounded-xl border border-zinc-200 bg-zinc-50 active:scale-95 font-extrabold text-sm text-zinc-800 flex items-center justify-center disabled:opacity-40 touch-manipulation"
+                >
+                  -0,5h
+                </button>
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={sheetHoursInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val !== '' && !/^[0-9]*[.,]?[0-9]*$/.test(val)) return;
+                      setSheetHoursInput(val);
+                    }}
+                    placeholder="Ex: 4,5"
+                    className="w-full h-12 bg-white border border-zinc-300 focus:border-indigo-500 rounded-xl pl-3 pr-8 text-lg font-black text-zinc-900 text-center tabular-nums focus:outline-none"
+                    aria-label="Digite as horas trabalhadas"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400 pointer-events-none">
+                    h
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={parsedSheetHours >= 24}
+                  onClick={() => {
+                    const nextVal = Math.min(24, Number((parsedSheetHours + 0.5).toFixed(2)));
+                    setSheetHoursInput(formatHoursInputValue(nextVal));
+                  }}
+                  className="h-12 w-[72px] shrink-0 rounded-xl border border-zinc-200 bg-zinc-50 active:scale-95 font-extrabold text-sm text-zinc-800 flex items-center justify-center disabled:opacity-40 touch-manipulation"
+                >
+                  +0,5h
+                </button>
+              </div>
+
+              {/* Sticky Confirm CTA */}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setHoursSheetPromoterId(null)}
+                  className="min-h-[52px] px-4 rounded-2xl border border-zinc-200 bg-zinc-100 text-zinc-700 font-bold text-sm active:scale-95 touch-manipulation"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const finalHours = parseHoursString(sheetHoursInput);
+                    if (finalHours !== null) {
+                      setInputHours(prev => {
+                        const next = { ...prev };
+                        delete next[targetPromoter.id];
+                        return next;
+                      });
+                      await updateWorkedHours(targetPromoter.id, finalHours);
+                    }
+                    setHoursSheetPromoterId(null);
+                  }}
+                  className="flex-1 min-h-[52px] px-4 rounded-2xl bg-brand-dark text-brand-lime font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg active:scale-[0.98] transition-all touch-manipulation"
+                >
+                  <Check size={18} strokeWidth={2.75} />
+                  <span>Confirmar {formatHoursInputValue(parsedSheetHours)}h · R$ {sheetPay.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
