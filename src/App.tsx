@@ -261,8 +261,8 @@ export default function App() {
       // Search filter
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
-        const matchesName = p.name.toLowerCase().includes(query);
-        const matchesDoc = p.document.toLowerCase().includes(query);
+        const matchesName = (p.name || '').toLowerCase().includes(query);
+        const matchesDoc = (p.document || '').toLowerCase().includes(query);
         return matchesName || matchesDoc;
       }
       return true;

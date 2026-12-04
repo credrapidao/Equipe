@@ -9,19 +9,29 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  errorDetail: string;
 }
 
 class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   declare props: ErrorBoundaryProps;
   declare setState: (state: Partial<ErrorBoundaryState>) => void;
-  state: ErrorBoundaryState = { hasError: false };
+  state: ErrorBoundaryState = { hasError: false, errorDetail: '' };
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    if (error?.name === 'NotFoundError') {
+      return { hasError: false, errorDetail: '' };
+    }
+    return {
+      hasError: true,
+      errorDetail: error?.message ? `${error.name || 'Error'}: ${error.message}` : 'Erro desconhecido',
+    };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Erro inesperado na interface:', error, info);
+    if (error?.name === 'NotFoundError') {
+      this.setState({ hasError: false, errorDetail: '' });
+    }
   }
 
   render() {
@@ -33,9 +43,14 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
             <p className="text-sm text-zinc-600">
               Ocorreu uma falha temporária ao exibir a tela. Sua sessão foi mantida.
             </p>
+            {this.state.errorDetail && (
+              <p className="text-[11px] text-zinc-400 break-words bg-zinc-50 rounded-xl px-3 py-2 border border-zinc-100">
+                {this.state.errorDetail}
+              </p>
+            )}
             <button
               type="button"
-              onClick={() => this.setState({ hasError: false })}
+              onClick={() => this.setState({ hasError: false, errorDetail: '' })}
               className="w-full min-h-[44px] rounded-xl bg-zinc-900 text-white font-bold text-sm hover:bg-zinc-800 transition-colors"
             >
               Tentar novamente

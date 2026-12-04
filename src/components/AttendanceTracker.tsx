@@ -406,15 +406,16 @@ export default function AttendanceTracker({
           if (att.status === 'present') present++;
           if (att.status === 'half-day') halfDay++;
           if (att.status === 'absent') absent++;
-          const h = att.workedHours !== undefined ? Number(att.workedHours) : (att.status === 'present' ? DEFAULT_HOURS : (att.status === 'half-day' ? 2.5 : 0));
+          const hasWorkedHours = att.workedHours !== undefined && att.workedHours !== null && Number.isFinite(Number(att.workedHours));
+          const h = hasWorkedHours ? Number(att.workedHours) : (att.status === 'present' ? DEFAULT_HOURS : (att.status === 'half-day' ? 2.5 : 0));
           totalHours += Number.isFinite(h) ? h : 0;
 
           const supervisorDailyBonus = att.status !== 'absent' ? getSupervisorBonus(p) : 0;
           const pay = att.status === 'absent'
             ? 0
-            : (att.dailyRate !== undefined && Number(att.dailyRate) > 0 
+            : (att.dailyRate !== undefined && att.dailyRate !== null && Number(att.dailyRate) > 0 
                 ? Number(att.dailyRate) 
-                : (((att.workedHours !== undefined ? Number(att.workedHours) : h) * HOURLY_RATE) + supervisorDailyBonus));
+                : ((h * HOURLY_RATE) + supervisorDailyBonus));
           totalAmount += Number.isFinite(pay) ? pay : 0;
         }
 
@@ -702,8 +703,9 @@ export default function AttendanceTracker({
           const isSavedJustNow = Boolean(savedPromoters[promoter.id]);
 
           const rawInput = inputHours[promoter.id];
+          const hasPersistedHours = attendance && attendance.workedHours !== undefined && attendance.workedHours !== null && Number.isFinite(Number(attendance.workedHours));
           const persistedHours = attendance
-            ? (attendance.workedHours !== undefined
+            ? (hasPersistedHours
                 ? Number(attendance.workedHours)
                 : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
             : null;
@@ -719,7 +721,7 @@ export default function AttendanceTracker({
           const supervisorDailyBonus = attendance?.status !== 'absent' ? getSupervisorBonus(promoter) : 0;
           const calculatedPay = attendance?.status === 'absent'
             ? 0
-            : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0 && rawInput === undefined
+            : (attendance?.dailyRate !== undefined && attendance.dailyRate !== null && Number(attendance.dailyRate) > 0 && rawInput === undefined
                 ? Number(attendance.dailyRate)
                 : (effectiveHours !== null ? (effectiveHours > 0 ? (effectiveHours * HOURLY_RATE + supervisorDailyBonus) : 0) : null));
 
@@ -780,25 +782,25 @@ export default function AttendanceTracker({
 
                 <div className="text-right shrink-0">
                   {calculatedPay !== null ? (
-                    <div className={`text-lg font-black tabular-nums leading-tight ${
+                    <div key="pay-val" className={`text-lg font-black tabular-nums leading-tight ${
                       calculatedPay > 0 ? 'text-emerald-700' : 'text-zinc-400'
                     }`}>
                       R$ {calculatedPay.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </div>
                   ) : (
-                    <div className="text-xs font-bold text-zinc-400">Não marcado</div>
+                    <div key="pay-none" className="text-xs font-bold text-zinc-400">Não marcado</div>
                   )}
                   <div className="mt-0.5 text-[11px] font-bold tabular-nums">
                     {isSavedJustNow ? (
-                      <span className="text-emerald-600 inline-flex items-center gap-1">
-                        <CheckCircle2 size={12} /> Salvo
+                      <span key="status-saved" className="text-emerald-600 inline-flex items-center gap-1">
+                        <CheckCircle2 size={12} /> <span>Salvo</span>
                       </span>
                     ) : attendance ? (
-                      <span className="text-zinc-500">
+                      <span key="status-hours" className="text-zinc-500">
                         {effectiveHours === 0.5 ? '½h' : `${String(effectiveHours ?? 0).replace('.', ',')}h`} confirmadas
                       </span>
                     ) : (
-                      <span className="text-zinc-400">Toque para marcar</span>
+                      <span key="status-empty" className="text-zinc-400">Toque para marcar</span>
                     )}
                   </div>
                 </div>
@@ -1023,11 +1025,11 @@ export default function AttendanceTracker({
               {/* Mobile Loan & Payment Controls */}
               <div className="space-y-2">
                 {attendance?.isLoaned ? (
-                  <div className="p-3 bg-purple-50/90 border border-purple-200 rounded-xl space-y-2.5">
+                  <div key="mobile-loaned-card" className="p-3 bg-purple-50/90 border border-purple-200 rounded-xl space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-black uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
                         <ArrowRightLeft size={14} className="text-purple-700" />
-                        Emprestado para:
+                        <span>Emprestado para:</span>
                       </span>
                       {!readOnly && (
                         <button
@@ -1072,6 +1074,7 @@ export default function AttendanceTracker({
                   </div>
                 ) : (
                   <button
+                    key="mobile-loan-btn"
                     type="button"
                     disabled={readOnly}
                     onClick={() => toggleLoaned(promoter.id, true)}
@@ -1141,10 +1144,11 @@ export default function AttendanceTracker({
               
               // Local input or persisted hours
               const rawInput = inputHours[promoter.id];
+              const hasPersistedHours = attendance && attendance.workedHours !== undefined && attendance.workedHours !== null && Number.isFinite(Number(attendance.workedHours));
               const currentHoursDisplay = rawInput !== undefined
                 ? rawInput
                 : (attendance 
-                    ? (attendance.workedHours !== undefined 
+                    ? (hasPersistedHours 
                         ? String(attendance.workedHours) 
                         : (attendance.status === 'present' ? '5' : (attendance.status === 'half-day' ? '2.5' : '0')))
                     : '');
@@ -1155,7 +1159,7 @@ export default function AttendanceTracker({
               const effectiveHours = parsedInput !== null && !isNaN(parsedInput)
                 ? parsedInput
                 : (attendance 
-                    ? (attendance.workedHours !== undefined 
+                    ? (hasPersistedHours 
                         ? Number(attendance.workedHours) 
                         : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
                     : null);
@@ -1163,7 +1167,7 @@ export default function AttendanceTracker({
               const supervisorDailyBonus = attendance?.status !== 'absent' ? getSupervisorBonus(promoter) : 0;
               const calculatedPay = attendance?.status === 'absent'
                 ? 0
-                : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0
+                : (attendance?.dailyRate !== undefined && attendance.dailyRate !== null && Number(attendance.dailyRate) > 0
                     ? Number(attendance.dailyRate)
                     : (effectiveHours !== null ? (effectiveHours > 0 ? (effectiveHours * HOURLY_RATE + supervisorDailyBonus) : 0) : null));
 
@@ -1360,7 +1364,7 @@ export default function AttendanceTracker({
                           <span>{calculatedPay.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         <span className="text-[10px] text-zinc-400 font-medium mt-0.5">
-                          {effectiveHours === 0.5 ? '½h (30 min) × R$ 20,00' : `${String(effectiveHours).replace('.', ',')}h × R$ 20,00`}
+                          {effectiveHours === 0.5 ? '½h (30 min) × R$ 20,00' : `${String(effectiveHours ?? 0).replace('.', ',')}h × R$ 20,00`}
                         </span>
                       </div>
                     ) : (

@@ -73,7 +73,7 @@ export const TEAM_COLOR_MAP: Record<string, { bg: string; text: string; border: 
 };
 
 export function getTeamColorStyle(colorName?: string) {
-  const key = (colorName || 'indigo').toLowerCase();
+  const key = (typeof colorName === 'string' && colorName ? colorName : 'indigo').toLowerCase();
   return TEAM_COLOR_MAP[key] || TEAM_COLOR_MAP['indigo'];
 }
 
@@ -82,7 +82,7 @@ export function getTeamColorStyle(colorName?: string) {
  * 'start' e 'start-credito' representam a mesma equipe ('start-credito').
  */
 export function normalizeTeamId(teamId?: string | null): string {
-  if (!teamId) return 'flash';
+  if (!teamId || typeof teamId !== 'string') return 'flash';
   const clean = teamId.trim().toLowerCase();
   if (clean === 'start' || clean === 'start-credito' || clean === 'start_credito' || clean === 'startcredito') {
     return 'start-credito';
