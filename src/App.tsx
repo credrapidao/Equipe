@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Users, 
   CalendarDays, 
@@ -67,27 +67,182 @@ import { LocalDataMigrator } from './components/LocalDataMigrator';
 import UserManager from './components/UserManager';
 import SettingsManager from './components/SettingsManager';
 
+const SESSION_STORAGE_KEY = 'rapidaocred_session';
+const ACTIVE_TAB_STORAGE_KEY = 'rapidaocred_active_tab';
+const SELECTED_TEAM_STORAGE_KEY = 'rapidaocred_selected_team';
+const WINDOW_NAME_SESSION_PREFIX = '__RAPIDAO_SESSION__:';
+
+type AppTab = 'dashboard' | 'promoters' | 'attendance' | 'leads' | 'advances' | 'reports' | 'employees' | 'users' | 'settings';
+type AppRole = 'admin' | 'supervisor' | 'viewer';
+
+interface StoredSessionPayload {
+  user: any;
+  role: AppRole;
+  loginMethod?: 'google' | 'credentials';
+}
+
+const VALID_TABS = new Set<AppTab>([
+  'dashboard',
+  'promoters',
+  'attendance',
+  'leads',
+  'advances',
+  'reports',
+  'employees',
+  'users',
+  'settings',
+]);
+
+let memorySessionBackup: StoredSessionPayload | null = null;
+
+function safeReadStorage(key: string): string | null {
+  try {
+    const val = localStorage.getItem(key);
+    if (val) return val;
+  } catch {}
+  try {
+    const val = sessionStorage.getItem(key);
+    if (val) return val;
+  } catch {}
+  if (key === SESSION_STORAGE_KEY) {
+    try {
+      if (typeof window !== 'undefined' && typeof window.name === 'string' && window.name.startsWith(WINDOW_NAME_SESSION_PREFIX)) {
+        return window.name.slice(WINDOW_NAME_SESSION_PREFIX.length);
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function safeWriteStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {}
+  if (key === SESSION_STORAGE_KEY) {
+    try {
+      if (typeof window !== 'undefined') {
+        window.name = WINDOW_NAME_SESSION_PREFIX + value;
+      }
+    } catch {}
+  }
+}
+
+function safeDeleteStorage(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+  try {
+    sessionStorage.removeItem(key);
+  } catch {}
+  if (key === SESSION_STORAGE_KEY) {
+    try {
+      if (typeof window !== 'undefined' && typeof window.name === 'string' && window.name.startsWith(WINDOW_NAME_SESSION_PREFIX)) {
+        window.name = '';
+      }
+    } catch {}
+  }
+}
+
+function loadStoredSession(): StoredSessionPayload | null {
+  if (memorySessionBackup?.user) return memorySessionBackup;
+  const raw = safeReadStorage(SESSION_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.user) {
+      const role: AppRole =
+        parsed.role === 'admin' || parsed.role === 'supervisor' || parsed.role === 'viewer'
+          ? parsed.role
+          : 'admin';
+      const payload: StoredSessionPayload = {
+        user: parsed.user,
+        role,
+        loginMethod: parsed.loginMethod,
+      };
+      memorySessionBackup = payload;
+      return payload;
+    }
+  } catch {
+    safeDeleteStorage(SESSION_STORAGE_KEY);
+  }
+  return null;
+}
+
+function saveStoredSession(payload: StoredSessionPayload) {
+  memorySessionBackup = payload;
+  try {
+    safeWriteStorage(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {}
+}
+
+function clearStoredSession() {
+  memorySessionBackup = null;
+  safeDeleteStorage(SESSION_STORAGE_KEY);
+  safeDeleteStorage(ACTIVE_TAB_STORAGE_KEY);
+  safeDeleteStorage(SELECTED_TEAM_STORAGE_KEY);
+}
+
+function loadInitialTab(session: StoredSessionPayload | null): AppTab {
+  const saved = safeReadStorage(ACTIVE_TAB_STORAGE_KEY) as AppTab | null;
+  if (saved && VALID_TABS.has(saved)) {
+    if (session?.role === 'supervisor' && saved !== 'attendance' && saved !== 'promoters') {
+      return 'attendance';
+    }
+    return saved;
+  }
+  return session?.role === 'supervisor' ? 'attendance' : 'dashboard';
+}
+
+function loadInitialTeam(session: StoredSessionPayload | null): string {
+  if (session?.user?.team && session.user.team !== 'all') {
+    return session.user.team;
+  }
+  return safeReadStorage(SELECTED_TEAM_STORAGE_KEY) || 'all';
+}
+
 export default function App() {
-  const [user, setUser] = useState<any>(null);
-  const [userRole, setUserRole] = useState<'admin' | 'supervisor' | 'viewer'>('admin');
+  const [user, setUser] = useState<any>(() => loadStoredSession()?.user ?? null);
+  const [userRole, setUserRole] = useState<AppRole>(() => loadStoredSession()?.role ?? 'admin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !loadStoredSession()?.user);
   const [promoters, setPromoters] = useState<Promoter[]>([]);
   const [allAttendance, setAllAttendance] = useState<Attendance[]>([]);
   const [allAdvances, setAllAdvances] = useState<Advance[]>([]);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'promoters' | 'attendance' | 'leads' | 'advances' | 'reports' | 'employees' | 'users' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => loadInitialTab(loadStoredSession()));
   const [isPromoterModalOpen, setIsPromoterModalOpen] = useState(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
   const [editingPromoter, setEditingPromoter] = useState<Promoter | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const { teams } = useTeams();
-  const [selectedTeam, setSelectedTeam] = useState<string>('all');
+  const [selectedTeam, setSelectedTeam] = useState<string>(() => loadInitialTeam(loadStoredSession()));
   const [searchQuery, setSearchQuery] = useState('');
+
+  const userRef = useRef<any>(user);
+  userRef.current = user;
+  const userRoleRef = useRef<AppRole>(userRole);
+  userRoleRef.current = userRole;
+  const explicitLogoutRef = useRef(false);
+
+  // Persist current tab and team selection so mobile reloads return directly to the active screen
+  useEffect(() => {
+    if (user) {
+      safeWriteStorage(ACTIVE_TAB_STORAGE_KEY, activeTab);
+    }
+  }, [activeTab, user]);
+
+  useEffect(() => {
+    if (user) {
+      safeWriteStorage(SELECTED_TEAM_STORAGE_KEY, selectedTeam);
+    }
+  }, [selectedTeam, user]);
 
   // Lock selectedTeam if user has a team restriction
   useEffect(() => {
@@ -142,57 +297,61 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (explicitLogoutRef.current) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
       if (firebaseUser) {
         if (firebaseUser.isAnonymous) {
-          // If anonymous, retrieve actual user and role details from localStorage
-          const stored = localStorage.getItem('rapidaocred_session');
-          if (stored) {
-            try {
-              const parsed = JSON.parse(stored);
-              setUser(parsed.user);
-              setUserRole(parsed.role);
-            } catch {
-              setUser({
-                uid: 'admin-local',
-                displayName: 'Administrador',
-                email: 'admin@rapidao.com'
-              });
-              setUserRole('admin');
+          const stored = loadStoredSession();
+          if (stored?.user) {
+            if (!userRef.current || userRef.current.uid !== stored.user.uid) {
+              setUser(stored.user);
             }
+            setUserRole(stored.role);
           } else {
-            setUser({
+            const fallbackUser = {
               uid: 'admin-local',
               displayName: 'Administrador',
               email: 'admin@rapidao.com'
-            });
+            };
+            saveStoredSession({ user: fallbackUser, role: 'admin', loginMethod: 'credentials' });
+            setUser(fallbackUser);
             setUserRole('admin');
           }
         } else {
-          // Real Google account login
-          setUser({
+          // Real Google account login — cache session so token/iframe drops never log the user out
+          const googleUser = {
             uid: firebaseUser.uid,
             email: firebaseUser.email || '',
             displayName: firebaseUser.displayName || firebaseUser.email || 'Usuário Google',
             photoURL: firebaseUser.photoURL
-          });
-          setUserRole('admin'); // Default google users to admin
+          };
+          saveStoredSession({ user: googleUser, role: 'admin', loginMethod: 'google' });
+          if (!userRef.current || userRef.current.uid !== googleUser.uid) {
+            setUser(googleUser);
+          }
+          setUserRole('admin');
         }
         setLoading(false);
       } else {
-        // No firebase user is currently active
-        // Check for local storage custom credential login
-        const stored = localStorage.getItem('rapidaocred_session');
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored);
-            setUser(parsed.user);
-            setUserRole(parsed.role);
-            setLoading(false);
-          } catch {
-            localStorage.removeItem('rapidaocred_session');
-            setUser(null);
-            setLoading(false);
+        const stored = loadStoredSession();
+        if (stored?.user) {
+          if (!userRef.current || userRef.current.uid !== stored.user.uid) {
+            setUser(stored.user);
           }
+          setUserRole(stored.role);
+          setLoading(false);
+        } else if (userRef.current && !explicitLogoutRef.current) {
+          // Protect active in-memory session against unexpected Firebase Auth null emissions
+          saveStoredSession({
+            user: userRef.current,
+            role: userRoleRef.current,
+            loginMethod: 'credentials'
+          });
+          setLoading(false);
         } else {
           setUser(null);
           setLoading(false);
@@ -202,8 +361,20 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  const userUid = user?.uid || null;
+  const promoterIdsKey = useMemo(() => {
+    return promoters.map(p => p.id).sort().join(',');
+  }, [promoters]);
+  const promotersListRef = useRef<Promoter[]>(promoters);
+  promotersListRef.current = promoters;
+
   useEffect(() => {
-    if (!user) return;
+    if (!userUid) {
+      setPromoters([]);
+      setAllAttendance([]);
+      setAllAdvances([]);
+      return;
+    }
 
     const q = query(collection(db, 'promoters'), orderBy('name', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -214,15 +385,16 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, [user]);
+  }, [userUid]);
 
-  // Aggregate all financial data for summary
+  // Aggregate all financial data for summary (keyed by stable ID list to prevent listener churn)
   useEffect(() => {
-    if (!user || promoters.length === 0) return;
+    const currentPromoters = promotersListRef.current;
+    if (!userUid || currentPromoters.length === 0) return;
 
     const unsubscribes: (() => void)[] = [];
 
-    promoters.forEach(p => {
+    currentPromoters.forEach(p => {
       // Attendance
       const attendanceQ = query(collection(db, `promoters/${p.id}/attendance`));
       const unsubAttendance = onSnapshot(attendanceQ, (snapshot) => {
@@ -231,6 +403,8 @@ export default function App() {
           const others = prev.filter(a => a.promoterId !== p.id);
           return [...others, ...data];
         });
+      }, (error) => {
+        handleFirestoreError(error, OperationType.LIST, `promoters/${p.id}/attendance`);
       });
       unsubscribes.push(unsubAttendance);
 
@@ -242,12 +416,14 @@ export default function App() {
           const others = prev.filter(a => a.promoterId !== p.id);
           return [...others, ...data];
         });
+      }, (error) => {
+        handleFirestoreError(error, OperationType.LIST, `promoters/${p.id}/advances`);
       });
       unsubscribes.push(unsubAdvances);
     });
 
     return () => unsubscribes.forEach(u => u());
-  }, [user, promoters]);
+  }, [userUid, promoterIdsKey]);
 
   const financialSummary = useMemo(() => {
     const unpaidAttendance = filteredAttendance.filter(a => a.paymentStatus === 'pending');
@@ -277,8 +453,20 @@ export default function App() {
 
   const handleLogin = async () => {
     setLoginError('');
+    explicitLogoutRef.current = false;
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        const googleUser = {
+          uid: cred.user.uid,
+          email: cred.user.email || '',
+          displayName: cred.user.displayName || cred.user.email || 'Usuário Google',
+          photoURL: cred.user.photoURL
+        };
+        saveStoredSession({ user: googleUser, role: 'admin', loginMethod: 'google' });
+        setUser(googleUser);
+        setUserRole('admin');
+      }
     } catch (error: any) {
       console.error("Login Error:", error);
       let errorMsg = error.message || 'Erro ao realizar login.';
@@ -292,10 +480,13 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    explicitLogoutRef.current = true;
+    clearStoredSession();
+    setUser(null);
+    setActiveTab('dashboard');
+    setSelectedTeam('all');
     try {
-      localStorage.removeItem('rapidaocred_session');
       await signOut(auth);
-      setUser(null);
     } catch (error) {
       console.error("Logout Error:", error);
     }
@@ -393,6 +584,7 @@ export default function App() {
     e.preventDefault();
     setLoginError('');
     setIsAuthenticating(true);
+    explicitLogoutRef.current = false;
 
     const cleanUser = username.trim().toLowerCase();
     const cleanPass = password.trim();
@@ -412,10 +604,11 @@ export default function App() {
               team: userData.team || 'all'
             };
 
-            localStorage.setItem('rapidaocred_session', JSON.stringify({
+            saveStoredSession({
               user: adminUser,
-              role: 'admin'
-            }));
+              role: 'admin',
+              loginMethod: 'credentials'
+            });
 
             setUser(adminUser);
             setUserRole('admin');
@@ -438,10 +631,11 @@ export default function App() {
           const userRoleFinal: 'admin' | 'supervisor' | 'viewer' = 
             rawRole === 'admin' ? 'admin' : (rawRole === 'supervisor' ? 'supervisor' : 'viewer');
           
-          localStorage.setItem('rapidaocred_session', JSON.stringify({
+          saveStoredSession({
             user: customUser,
-            role: userRoleFinal
-          }));
+            role: userRoleFinal,
+            loginMethod: 'credentials'
+          });
 
           setUser(customUser);
           setUserRole(userRoleFinal);
@@ -465,7 +659,7 @@ export default function App() {
         const isValid = await AdminSecurity.verifyAdminPassword(cleanPass);
         if (isValid) {
           const adminUser = { uid: 'admin-local', displayName: 'Administrador', email: 'admin@rapidao.com', team: 'all' };
-          localStorage.setItem('rapidaocred_session', JSON.stringify({ user: adminUser, role: 'admin' }));
+          saveStoredSession({ user: adminUser, role: 'admin', loginMethod: 'credentials' });
           setUser(adminUser);
           setUserRole('admin');
           setIsAuthenticating(false);
@@ -480,7 +674,7 @@ export default function App() {
       // Default supervisor fallback
       if ((cleanUser === 'supervisor' || cleanUser === 'super') && (cleanPass === 'super123' || cleanPass === '123456')) {
         const supervisorUser = { uid: 'supervisor-local', displayName: 'Supervisor de Promotores', email: 'supervisor@rapidao.com', team: 'flash' };
-        localStorage.setItem('rapidaocred_session', JSON.stringify({ user: supervisorUser, role: 'supervisor' }));
+        saveStoredSession({ user: supervisorUser, role: 'supervisor', loginMethod: 'credentials' });
         setUser(supervisorUser);
         setUserRole('supervisor');
         setSelectedTeam('flash');
@@ -492,7 +686,7 @@ export default function App() {
       // Default viewer fallback
       if ((cleanUser === 'visualizacao' || cleanUser === 'viewer' || cleanUser === 'view') && cleanPass === 'view123') {
         const viewerUser = { uid: 'viewer-local', displayName: 'Visualizador', email: 'view@rapidao.com', team: 'all' };
-        localStorage.setItem('rapidaocred_session', JSON.stringify({ user: viewerUser, role: 'viewer' }));
+        saveStoredSession({ user: viewerUser, role: 'viewer', loginMethod: 'credentials' });
         setUser(viewerUser);
         setUserRole('viewer');
         setIsAuthenticating(false);

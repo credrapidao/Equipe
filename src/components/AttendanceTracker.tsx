@@ -47,10 +47,25 @@ export default function AttendanceTracker({
   const [savedPromoters, setSavedPromoters] = useState<Record<string, boolean>>({});
   const saveTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
+  const getSupervisorBonus = (promoter?: Promoter | null): number => {
+    if (!promoter?.isSupervisor) return 0;
+    const raw = promoter.supervisorBonus as unknown;
+    if (raw === undefined || raw === null || raw === '') return 30;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : 30;
+  };
+
   const isSupervisor = userRole === 'supervisor';
   const promotersPool = useMemo(() => {
     return allPromoters && allPromoters.length > 0 ? allPromoters : promoters;
   }, [allPromoters, promoters]);
+
+  const promotersPoolIdsKey = useMemo(() => {
+    return promotersPool.map(p => p.id).sort().join(',');
+  }, [promotersPool]);
+
+  const promotersPoolRef = useRef<Promoter[]>(promotersPool);
+  promotersPoolRef.current = promotersPool;
 
   useEffect(() => {
     const timeouts = saveTimeoutsRef.current;
@@ -74,9 +89,15 @@ export default function AttendanceTracker({
   };
 
   useEffect(() => {
+    const currentPool = promotersPoolRef.current;
+    if (currentPool.length === 0) {
+      setAttendanceData({});
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
-    
-    const unsubscribes = promotersPool.map(promoter => {
+    const unsubscribes = currentPool.map(promoter => {
       const q = query(
         collection(db, `promoters/${promoter.id}/attendance`),
         where('date', '==', selectedDate)
@@ -96,12 +117,13 @@ export default function AttendanceTracker({
         }
         setLoading(false);
       }, (error) => {
+        setLoading(false);
         handleFirestoreError(error, OperationType.LIST, `promoters/${promoter.id}/attendance`);
       });
     });
 
     return () => unsubscribes.forEach(unsub => unsub());
-  }, [selectedDate, promotersPool]);
+  }, [selectedDate, promotersPoolIdsKey]);
 
   const toggleStatus = async (promoterId: string, status: Attendance['status']) => {
     const existing = attendanceData[promoterId];
@@ -111,9 +133,7 @@ export default function AttendanceTracker({
 
     const defaultHours = status === 'present' ? DEFAULT_HOURS : (status === 'half-day' ? 2.5 : 0);
     const targetHours = status === 'absent' ? 0 : defaultHours;
-    const supervisorBonus = (status !== 'absent' && promoter?.isSupervisor) 
-      ? (promoter.supervisorBonus ?? 30) 
-      : 0;
+    const supervisorBonus = status !== 'absent' ? getSupervisorBonus(promoter) : 0;
     const calculatedRate = (targetHours * HOURLY_RATE) + supervisorBonus;
 
     try {
@@ -204,7 +224,7 @@ export default function AttendanceTracker({
         });
       } else {
         const defaultHours = DEFAULT_HOURS;
-        const supervisorBonus = promoter?.isSupervisor ? (promoter.supervisorBonus ?? 30) : 0;
+        const supervisorBonus = getSupervisorBonus(promoter);
         const calculatedRate = (defaultHours * HOURLY_RATE) + supervisorBonus;
         await setDoc(docRef, {
           promoterId,
@@ -243,7 +263,7 @@ export default function AttendanceTracker({
         });
       } else {
         const defaultHours = DEFAULT_HOURS;
-        const supervisorBonus = promoter?.isSupervisor ? (promoter.supervisorBonus ?? 30) : 0;
+        const supervisorBonus = getSupervisorBonus(promoter);
         const calculatedRate = (defaultHours * HOURLY_RATE) + supervisorBonus;
         await setDoc(docRef, {
           promoterId,
@@ -275,9 +295,7 @@ export default function AttendanceTracker({
     const calculatedStatus: Attendance['status'] = cleanHours >= DEFAULT_HOURS 
       ? 'present' 
       : (cleanHours > 0 ? 'half-day' : 'absent');
-    const supervisorBonus = (calculatedStatus !== 'absent' && promoter?.isSupervisor) 
-      ? (promoter.supervisorBonus ?? 30) 
-      : 0;
+    const supervisorBonus = calculatedStatus !== 'absent' ? getSupervisorBonus(promoter) : 0;
     const calculatedRate = (cleanHours * HOURLY_RATE) + supervisorBonus;
 
     try {
@@ -388,16 +406,16 @@ export default function AttendanceTracker({
           if (att.status === 'present') present++;
           if (att.status === 'half-day') halfDay++;
           if (att.status === 'absent') absent++;
-          const h = att.workedHours !== undefined ? att.workedHours : (att.status === 'present' ? DEFAULT_HOURS : (att.status === 'half-day' ? 2.5 : 0));
-          totalHours += h;
+          const h = att.workedHours !== undefined ? Number(att.workedHours) : (att.status === 'present' ? DEFAULT_HOURS : (att.status === 'half-day' ? 2.5 : 0));
+          totalHours += Number.isFinite(h) ? h : 0;
 
-          const supervisorDailyBonus = (att.status !== 'absent' && p.isSupervisor) ? (p.supervisorBonus ?? 30) : 0;
+          const supervisorDailyBonus = att.status !== 'absent' ? getSupervisorBonus(p) : 0;
           const pay = att.status === 'absent'
             ? 0
             : (att.dailyRate !== undefined && Number(att.dailyRate) > 0 
                 ? Number(att.dailyRate) 
-                : ((att.workedHours !== undefined ? Number(att.workedHours) : h) * HOURLY_RATE + supervisorDailyBonus));
-          totalAmount += pay;
+                : (((att.workedHours !== undefined ? Number(att.workedHours) : h) * HOURLY_RATE) + supervisorDailyBonus));
+          totalAmount += Number.isFinite(pay) ? pay : 0;
         }
 
         if (att.isLoaned) {
@@ -686,7 +704,7 @@ export default function AttendanceTracker({
           const rawInput = inputHours[promoter.id];
           const persistedHours = attendance
             ? (attendance.workedHours !== undefined
-                ? attendance.workedHours
+                ? Number(attendance.workedHours)
                 : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
             : null;
           const currentHoursDisplay = rawInput !== undefined
@@ -698,7 +716,7 @@ export default function AttendanceTracker({
             ? (parsedInput !== null ? parsedInput : persistedHours)
             : persistedHours;
 
-          const supervisorDailyBonus = (attendance?.status !== 'absent' && promoter.isSupervisor) ? (promoter.supervisorBonus ?? 30) : 0;
+          const supervisorDailyBonus = attendance?.status !== 'absent' ? getSupervisorBonus(promoter) : 0;
           const calculatedPay = attendance?.status === 'absent'
             ? 0
             : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0 && rawInput === undefined
@@ -739,7 +757,7 @@ export default function AttendanceTracker({
                       ? 'bg-red-100 text-red-700'
                       : 'bg-zinc-100 text-zinc-500'
                   }`}>
-                    {promoter.name.charAt(0).toUpperCase()}
+                    {(promoter.name || '?').charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-base font-extrabold text-zinc-900 leading-snug break-words">
@@ -748,7 +766,7 @@ export default function AttendanceTracker({
                     <p className="text-xs font-semibold text-zinc-500 mt-0.5 leading-relaxed">
                       {teamDisplay.icon} {teamDisplay.name}
                       {promoter.document ? ` · ${promoter.document}` : ''}
-                      {promoter.isSupervisor ? ` · ⭐ Supervisora (+R$ ${(promoter.supervisorBonus ?? 30).toFixed(0)})` : ''}
+                      {promoter.isSupervisor ? ` · ⭐ Supervisora (+R$ ${getSupervisorBonus(promoter).toFixed(0)})` : ''}
                     </p>
                     {loanMeta && (
                       <p className={`text-xs font-extrabold mt-1 ${loanMeta.isIncoming ? 'text-emerald-700' : 'text-purple-700'}`}>
@@ -923,7 +941,7 @@ export default function AttendanceTracker({
                     className="w-full min-h-[46px] px-4 rounded-xl bg-brand-dark text-brand-lime font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-all touch-manipulation"
                   >
                     <Check size={17} strokeWidth={2.75} />
-                    <span>Confirmar {formatHoursInputValue(parsedInput)}h (R$ {((parsedInput * HOURLY_RATE) + (parsedInput > 0 && promoter.isSupervisor ? (promoter.supervisorBonus ?? 30) : 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
+                    <span>Confirmar {formatHoursInputValue(parsedInput)}h (R$ {((parsedInput * HOURLY_RATE) + (parsedInput > 0 ? getSupervisorBonus(promoter) : 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
                   </button>
                 )}
 
@@ -1138,11 +1156,11 @@ export default function AttendanceTracker({
                 ? parsedInput
                 : (attendance 
                     ? (attendance.workedHours !== undefined 
-                        ? attendance.workedHours 
+                        ? Number(attendance.workedHours) 
                         : (attendance.status === 'present' ? DEFAULT_HOURS : (attendance.status === 'half-day' ? 2.5 : 0)))
                     : null);
 
-              const supervisorDailyBonus = (attendance?.status !== 'absent' && promoter.isSupervisor) ? (promoter.supervisorBonus ?? 30) : 0;
+              const supervisorDailyBonus = attendance?.status !== 'absent' ? getSupervisorBonus(promoter) : 0;
               const calculatedPay = attendance?.status === 'absent'
                 ? 0
                 : (attendance?.dailyRate !== undefined && Number(attendance.dailyRate) > 0
@@ -1157,7 +1175,7 @@ export default function AttendanceTracker({
                       <div className={`h-9 w-9 rounded-full flex items-center justify-center text-xs font-bold transition-all shrink-0 ${
                         attendance ? 'bg-brand-dark text-brand-lime shadow-sm' : 'bg-zinc-100 text-zinc-400'
                       }`}>
-                        {promoter.name.charAt(0).toUpperCase()}
+                        {(promoter.name || '?').charAt(0).toUpperCase()}
                       </div>
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -1168,7 +1186,7 @@ export default function AttendanceTracker({
                           </span>
                           {promoter.isSupervisor && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
-                              <span>⭐</span> Supervisora (+R$ {(promoter.supervisorBonus ?? 30).toFixed(2)})
+                              <span>⭐</span> Supervisora (+R$ {getSupervisorBonus(promoter).toFixed(2)})
                             </span>
                           )}
                           {attendance?.isLoaned && (() => {
@@ -1422,6 +1440,7 @@ export default function AttendanceTracker({
                     <td className="px-6 py-4 text-right">
                       {attendance ? (
                         <button 
+                          type="button"
                           disabled={readOnly}
                           onClick={() => updateAttendanceField(promoter.id, { paymentStatus: attendance.paymentStatus === 'paid' ? 'pending' : 'paid' })}
                           className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all shadow-sm ${readOnly ? 'opacity-85 cursor-default' : ''} ${
@@ -1453,7 +1472,7 @@ export default function AttendanceTracker({
 
       {/* Modal to borrow a promoter from another team into the currently viewed team */}
       {showBorrowModal && selectedTeam && selectedTeam !== 'all' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
           <div className="bg-white rounded-3xl shadow-2xl border border-zinc-200 w-full max-w-md p-6 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-2.5">
@@ -1549,13 +1568,13 @@ export default function AttendanceTracker({
         const targetPromoter = promotersPool.find(p => p.id === hoursSheetPromoterId);
         if (!targetPromoter) return null;
         const parsedSheetHours = parseHoursString(sheetHoursInput) ?? 0;
-        const sheetBonus = (parsedSheetHours > 0 && targetPromoter.isSupervisor) ? (targetPromoter.supervisorBonus ?? 30) : 0;
+        const sheetBonus = parsedSheetHours > 0 ? getSupervisorBonus(targetPromoter) : 0;
         const sheetPay = (parsedSheetHours * HOURLY_RATE) + sheetBonus;
         const quickHourOptions = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8];
 
         return (
           <div
-            className="fixed inset-0 z-50 md:hidden flex items-end bg-zinc-950/50 backdrop-blur-xs"
+            className="fixed inset-0 z-[60] md:hidden flex items-end bg-zinc-950/50 backdrop-blur-xs"
             onClick={() => setHoursSheetPromoterId(null)}
           >
             <div
@@ -1603,7 +1622,7 @@ export default function AttendanceTracker({
               <div className="grid grid-cols-4 gap-2">
                 {quickHourOptions.map(opt => {
                   const isSelected = parsedSheetHours === opt;
-                  const optPay = (opt * HOURLY_RATE) + (opt > 0 && targetPromoter.isSupervisor ? (targetPromoter.supervisorBonus ?? 30) : 0);
+                  const optPay = (opt * HOURLY_RATE) + (opt > 0 ? getSupervisorBonus(targetPromoter) : 0);
                   return (
                     <button
                       key={opt}

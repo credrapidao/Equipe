@@ -156,129 +156,131 @@ export function getTeamDisplay(teamId: string | undefined, teamsList: Team[]) {
   };
 }
 
-// Hook to subscribe to teams in Firestore with default fallback and auto-discovery
-export function useTeams() {
-  const [teams, setTeams] = useState<Team[]>(DEFAULT_TEAMS);
-  const [loading, setLoading] = useState(true);
+// Shared singleton store for teams so multiple components don't duplicate Firestore listeners or write storms
+let sharedTeams: Team[] = DEFAULT_TEAMS;
+let sharedLoading = true;
+const teamSubscribers = new Set<(state: { teams: Team[]; loading: boolean }) => void>();
+let activeTeamStoreCleanup: (() => void) | null = null;
+const knownTeamIds = new Set<string>(['flash', 'rapidao', 'start-credito', 'both']);
 
-  useEffect(() => {
-    const teamsCol = collection(db, 'teams');
-    const unsubTeams = onSnapshot(teamsCol, (snapshot) => {
-      // Ignora doc legado 'start' e unifica com 'start-credito' (Time Start Crédito)
-      const listWithoutLegacyStart: Team[] = snapshot.docs
-        .filter(d => d.id !== 'start')
-        .map(d => ({
+function notifyTeamSubscribers() {
+  const snapshot = { teams: sharedTeams, loading: sharedLoading };
+  teamSubscribers.forEach(cb => cb(snapshot));
+}
+
+function startSharedTeamsStore() {
+  if (activeTeamStoreCleanup) return;
+
+  const teamsCol = collection(db, 'teams');
+  const unsubTeams = onSnapshot(teamsCol, (snapshot) => {
+    const listWithoutLegacyStart: Team[] = snapshot.docs
+      .filter(d => d.id !== 'start')
+      .map(d => {
+        knownTeamIds.add(normalizeTeamId(d.id));
+        return {
           id: d.id,
           ...d.data(),
           name: d.id === 'start-credito' ? 'Time Start Crédito' : d.data().name,
           icon: d.id === 'start-credito' ? (d.data().icon || '🌟') : d.data().icon,
-        } as Team));
-
-      // Ensure flash, rapidao and start-credito always exist
-      const hasFlash = listWithoutLegacyStart.some(t => t.id === 'flash');
-      const hasRapidao = listWithoutLegacyStart.some(t => t.id === 'rapidao');
-      const hasStartCredito = listWithoutLegacyStart.some(t => normalizeTeamId(t.id) === 'start-credito');
-      const merged: Team[] = [...listWithoutLegacyStart];
-
-      if (!hasFlash) {
-        merged.unshift(DEFAULT_TEAMS[0]);
-      }
-      if (!hasRapidao) {
-        const flashIdx = merged.findIndex(t => t.id === 'flash');
-        merged.splice(flashIdx + 1, 0, DEFAULT_TEAMS[1]);
-      }
-      if (!hasStartCredito && DEFAULT_TEAMS[2]) {
-        merged.push(DEFAULT_TEAMS[2]);
-      }
-
-      setTeams(prev => {
-        // preserve any custom teams that aren't yet in firestore
-        const customIds = new Set(merged.map(m => normalizeTeamId(m.id)));
-        const extra = prev.filter(p => !customIds.has(normalizeTeamId(p.id)) && p.id !== 'both');
-        return [...merged, ...extra];
+        } as Team;
       });
-      setLoading(false);
-    }, (err) => {
-      console.error('Erro ao escutar equipes:', err);
-      setTeams(DEFAULT_TEAMS);
-      setLoading(false);
+
+    const hasFlash = listWithoutLegacyStart.some(t => t.id === 'flash');
+    const hasRapidao = listWithoutLegacyStart.some(t => t.id === 'rapidao');
+    const hasStartCredito = listWithoutLegacyStart.some(t => normalizeTeamId(t.id) === 'start-credito');
+    const merged: Team[] = [...listWithoutLegacyStart];
+
+    if (!hasFlash) {
+      merged.unshift(DEFAULT_TEAMS[0]);
+    }
+    if (!hasRapidao) {
+      const flashIdx = merged.findIndex(t => t.id === 'flash');
+      merged.splice(flashIdx + 1, 0, DEFAULT_TEAMS[1]);
+    }
+    if (!hasStartCredito && DEFAULT_TEAMS[2]) {
+      merged.push(DEFAULT_TEAMS[2]);
+    }
+
+    const customIds = new Set(merged.map(m => normalizeTeamId(m.id)));
+    const extra = sharedTeams.filter(p => !customIds.has(normalizeTeamId(p.id)) && p.id !== 'both');
+    sharedTeams = [...merged, ...extra];
+    sharedLoading = false;
+    notifyTeamSubscribers();
+  }, (err) => {
+    console.error('Erro ao escutar equipes:', err);
+    sharedTeams = DEFAULT_TEAMS;
+    sharedLoading = false;
+    notifyTeamSubscribers();
+  });
+
+  const ensureDiscoveredTeam = (teamId: unknown, teamName?: unknown) => {
+    if (!teamId || typeof teamId !== 'string') return;
+    const norm = normalizeTeamId(teamId);
+    if (!norm || knownTeamIds.has(norm)) return;
+
+    knownTeamIds.add(norm);
+    const teamSlug = teamId.trim().toLowerCase();
+    const rawName = typeof teamName === 'string' && teamName.trim()
+      ? teamName.trim()
+      : teamSlug.charAt(0).toUpperCase() + teamSlug.slice(1);
+    const displayName = rawName.toLowerCase().startsWith('time ') ? rawName : `Time ${rawName}`;
+
+    setDoc(doc(db, 'teams', teamSlug), {
+      id: teamSlug,
+      name: displayName,
+      icon: '🚀',
+      color: 'emerald',
+      isDefault: false,
+      createdAt: new Date().toISOString()
+    }, { merge: true }).catch(() => {});
+  };
+
+  const unsubEmployees = onSnapshot(collection(db, 'employees'), (snapshot) => {
+    snapshot.docs.forEach(d => {
+      const data = d.data();
+      ensureDiscoveredTeam(data.team, data.teamName);
     });
+  }, () => {});
 
-    // Auto-discover teams referenced in employees and promoters
-    const unsubEmployees = onSnapshot(collection(db, 'employees'), (snapshot) => {
-      snapshot.docs.forEach(d => {
-        const data = d.data();
-        const teamId = data.team;
-        if (teamId && teamId !== 'flash' && teamId !== 'rapidao' && teamId !== 'both') {
-          const norm = normalizeTeamId(teamId);
-          if (norm === 'start-credito') {
-            setDoc(doc(db, 'teams', 'start-credito'), {
-              id: 'start-credito',
-              name: 'Time Start Crédito',
-              icon: '🌟',
-              color: 'emerald',
-              isDefault: true,
-              createdAt: new Date().toISOString()
-            }, { merge: true }).catch(() => {});
-            return;
-          }
-          const teamSlug = String(teamId).trim().toLowerCase();
-          const cleanName = data.teamName || (teamSlug.charAt(0).toUpperCase() + teamSlug.slice(1));
-          const displayName = cleanName.toLowerCase().startsWith('time ') ? cleanName : `Time ${cleanName}`;
-          
-          setDoc(doc(db, 'teams', teamSlug), {
-            id: teamSlug,
-            name: displayName,
-            icon: '🚀',
-            color: 'emerald',
-            isDefault: false,
-            createdAt: new Date().toISOString()
-          }, { merge: true }).catch(() => {});
-        }
-      });
-    }, () => {});
+  const unsubPromoters = onSnapshot(collection(db, 'promoters'), (snapshot) => {
+    snapshot.docs.forEach(d => {
+      const data = d.data();
+      ensureDiscoveredTeam(data.team);
+    });
+  }, () => {});
 
-    const unsubPromoters = onSnapshot(collection(db, 'promoters'), (snapshot) => {
-      snapshot.docs.forEach(d => {
-        const data = d.data();
-        const teamId = data.team;
-        if (teamId && teamId !== 'flash' && teamId !== 'rapidao' && teamId !== 'both') {
-          const norm = normalizeTeamId(teamId);
-          if (norm === 'start-credito') {
-            setDoc(doc(db, 'teams', 'start-credito'), {
-              id: 'start-credito',
-              name: 'Time Start Crédito',
-              icon: '🌟',
-              color: 'emerald',
-              isDefault: true,
-              createdAt: new Date().toISOString()
-            }, { merge: true }).catch(() => {});
-            return;
-          }
-          const teamSlug = String(teamId).trim().toLowerCase();
-          const cleanName = teamSlug.charAt(0).toUpperCase() + teamSlug.slice(1);
-          const displayName = cleanName.toLowerCase().startsWith('time ') ? cleanName : `Time ${cleanName}`;
-          
-          setDoc(doc(db, 'teams', teamSlug), {
-            id: teamSlug,
-            name: displayName,
-            icon: '🚀',
-            color: 'emerald',
-            isDefault: false,
-            createdAt: new Date().toISOString()
-          }, { merge: true }).catch(() => {});
-        }
-      });
-    }, () => {});
+  activeTeamStoreCleanup = () => {
+    unsubTeams();
+    unsubEmployees();
+    unsubPromoters();
+    activeTeamStoreCleanup = null;
+  };
+}
+
+// Hook to subscribe to teams in Firestore with default fallback and auto-discovery
+export function useTeams() {
+  const [state, setState] = useState<{ teams: Team[]; loading: boolean }>({
+    teams: sharedTeams,
+    loading: sharedLoading,
+  });
+
+  useEffect(() => {
+    const listener = (next: { teams: Team[]; loading: boolean }) => {
+      setState(next);
+    };
+    teamSubscribers.add(listener);
+    startSharedTeamsStore();
+    setState({ teams: sharedTeams, loading: sharedLoading });
 
     return () => {
-      unsubTeams();
-      unsubEmployees();
-      unsubPromoters();
+      teamSubscribers.delete(listener);
+      if (teamSubscribers.size === 0 && activeTeamStoreCleanup) {
+        activeTeamStoreCleanup();
+      }
     };
   }, []);
 
-  return { teams, loading };
+  return state;
 }
 
 // Function to create a new team in Firestore
